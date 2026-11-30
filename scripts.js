@@ -1,5 +1,7 @@
 var nodeAlts = {};
 var nodeAltsTarget = null;
+var nodeBoosts = {};
+var extractorBoostMult = [1, 1.2, 1.4];
 
 function factorycalc(reverse) {
 
@@ -118,6 +120,7 @@ function factorycalc(reverse) {
 'Recipe choices made on tree nodes only apply to the material they were made for'
   if (index != nodeAltsTarget) {
     nodeAlts = {};
+    nodeBoosts = {};
     nodeAltsTarget = index;
   }
 
@@ -266,10 +269,17 @@ function calculate(material, rate,divParentId,boxId,path) {
 
   if (material.recipe == 0) {
     //raw material with no recipe 
-    createMatDetail(material.name, rate, factoryname(material.factory[0]), Math.ceil((rate / material.factory[1])*100)/100,divParentId,'matDet'+boxId,material.ID)
+    var factoryRate = material.factory[1];
+    var boostPath = null;
+    if (material.factory[0] == 0) {
+      //regular extractors can be Standard / Coal / Nuclear powered
+      boostPath = path;
+      factoryRate = factoryRate * getExtractorBoost(path);
+    }
+    createMatDetail(material.name, rate, factoryname(material.factory[0]), Math.ceil((rate / factoryRate)*100)/100,divParentId,'matDet'+boxId,material.ID, false, null, boostPath)
     //add the material to the total required
     materialtotal[material.ID] = materialtotal[material.ID] + rate;
-    addBuildings(material, rate);
+    addBuildings(material, rate, boostPath);
   } else {
     //create a Material box with the material detail
     createMatBox(material.name, rate, factoryname(material.factory[0]), Math.ceil(rate / material.factory[1]), divParentId, 'matBox' + boxId, material.ID, material.alt, altPath)
@@ -410,6 +420,37 @@ function setNodeAlt(path, matId, value) {
   recalc();
 }
 
+function extractorBoostIndex(path) {
+  //0 = Standard (1x), 1 = Coal (1.2x), 2 = Nuclear (1.4x)
+  var v = nodeBoosts[path];
+  return (v == 1 || v == 2) ? v : 0;
+}
+
+function getExtractorBoost(path) {
+  //power multiplier for the extractor at this tree path
+  return extractorBoostMult[extractorBoostIndex(path)];
+}
+
+function formatExtractorRate(n) {
+  //compact rate label (30, 7.5, 10.5, ...)
+  return String(Math.round(n * 1000) / 1000);
+}
+
+function currentExtractorBaseRate() {
+  //extractor output at the selected extractor tier, before Coal/Nuclear power
+  var levelA = document.getElementById('extractor').value;
+  var boostFactory = [1, 1.5, 2, 3, 4];
+  return 7.5 * boostFactory[levelA];
+}
+
+function setNodeBoost(path, value) {
+  //choose Standard / Coal / Nuclear power for one extractor node, then recalculate
+  value = Number(value);
+  if (value == 0) { delete nodeBoosts[path] }
+  else { nodeBoosts[path] = value }
+  recalc();
+}
+
 function recalc() {
   //redo the current calculation (if one is displayed) after a recipe change
   if (document.getElementById('TreeTop').style.display != 'flex') { return }
@@ -418,13 +459,15 @@ function recalc() {
   window.scrollTo(0, scroll);
 }
 
-function addBuildings(material, rate) {
+function addBuildings(material, rate, boostPath) {
   //add the (fractional) number of buildings needed for this material and recipe
-  var key = material.ID + (material.alt ? 'alt' : '');
+  var boost = boostPath != null ? extractorBoostIndex(boostPath) : 0;
+  var factoryRate = material.factory[1] * (boostPath != null ? getExtractorBoost(boostPath) : 1);
+  var key = material.ID + (material.alt ? 'alt' : '') + (boost ? ('b' + boost) : '');
   if (!(key in buildingtotal)) {
-    buildingtotal[key] = { factory: material.factory[0], name: material.name, alt: material.alt, qty: 0 };
+    buildingtotal[key] = { factory: material.factory[0], name: material.name, alt: material.alt, boost: boost, qty: 0 };
   }
-  buildingtotal[key].qty = buildingtotal[key].qty + rate / material.factory[1];
+  buildingtotal[key].qty = buildingtotal[key].qty + rate / factoryRate;
 }
 
 function buildingOutput() {
@@ -439,7 +482,8 @@ function buildingOutput() {
       if (b.factory != f) { continue }
       var qty = Math.ceil(Math.round(b.qty * 1e6) / 1e6);
       total = total + qty;
-      items.push(b.name + (b.alt ? ' <span class="altTag">ALT</span>' : '') + ': ' + qty + ' (' + Math.round(b.qty * 100) / 100 + ')');
+      var boostTag = b.boost == 1 ? ' <span class="boostTag">Coal</span>' : (b.boost == 2 ? ' <span class="boostTag">Nuke</span>' : '');
+      items.push(b.name + (b.alt ? ' <span class="altTag">ALT</span>' : '') + boostTag + ': ' + qty + ' (' + Math.round(b.qty * 100) / 100 + ')');
     }
     if (items.length > 0) {
       html += '<div class="bldRow"><b>' + factoryname(f) + ': ' + total + '</b> &nbsp; ' + items.join(' &middot; ') + '</div>';
@@ -549,7 +593,7 @@ function createMatBox(material, rate, factory, qty, divParentId, boxId, matId, a
 
 }
 
-function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId, alt, altPath){
+function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId, alt, altPath, boostPath){
   //create a material detail box with its picture (matId), material name, 
   //calculated rate,factory required and qty of factories required
   //appends to divParentId (meant to go in a matBox div)
@@ -600,7 +644,23 @@ function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId
   matDetail.appendChild(matRate);
   matDetail.appendChild(factoryName);
   matDetail.appendChild(factoryNum);
-  matDetail.appendChild(spacer);
+  if (boostPath != null) {
+    //Standard / Coal / Nuclear power for this extractor
+    var baseRate = currentExtractorBaseRate();
+    var boostSelect = document.createElement('select');
+    boostSelect.setAttribute('class', 'nodeBoost');
+    boostSelect.innerHTML =
+      '<option value="0">STD (' + formatExtractorRate(baseRate) + ')</option>' +
+      '<option value="1">Coal (' + formatExtractorRate(baseRate * 1.2) + ')</option>' +
+      '<option value="2">Nuclear (' + formatExtractorRate(baseRate * 1.4) + ')</option>';
+    boostSelect.value = extractorBoostIndex(boostPath);
+    boostSelect.setAttribute('onclick', 'event.stopPropagation()');
+    boostSelect.setAttribute('onchange', 'setNodeBoost("' + boostPath + '", this.value)');
+    matDetail.classList.add('hasBoost');
+    matDetail.appendChild(boostSelect);
+  } else {
+    matDetail.appendChild(spacer);
+  }
 
   parentDiv.appendChild(matDetail);
 }
