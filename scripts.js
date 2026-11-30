@@ -404,15 +404,13 @@ function loadAlts() {
   }
 }
 function startConfigPermalink() {
+  //run only after the whole script has been parsed, so later var
+  //initializers cannot reset flags set during init (important when
+  //this file is injected after the document is already complete, e.g. htmlpreview)
   if (startConfigPermalink.done) { return }
   startConfigPermalink.done = true;
   loadAlts();
   initConfigPermalink();
-}
-if (document.readyState == 'loading') {
-  document.addEventListener('DOMContentLoaded', startConfigPermalink);
-} else {
-  startConfigPermalink();
 }
 
 function resetAlts() {
@@ -1021,24 +1019,30 @@ function applyConfig(params) {
   nodeBoosts = decodeNodeMap(params.b, [1, 2]);
 }
 
+function configPageUrl(hash) {
+  //absolute URL so a <base href> (htmlpreview) cannot send replaceState cross-origin
+  var url = window.location.origin + window.location.pathname + window.location.search;
+  if (hash) { url += '#' + hash }
+  return url;
+}
+
 function syncConfigUrl() {
   //update the hash in place (no new history entries); keep pathname/search for htmlpreview
   if (applyingConfig || !urlSyncReady) { return }
   var treeOn = document.getElementById('TreeTop') && document.getElementById('TreeTop').style.display == 'flex';
   var hash = encodeConfig();
-  var base = window.location.pathname + window.location.search;
   if (!treeOn && !configPermalinkActive) {
     if (hash == 'v=' + CONFIG_VERSION || hash == 'v=' + CONFIG_VERSION + '&m=' + document.getElementById('material').value) {
       if (window.location.hash && window.location.hash != '#') {
-        history.replaceState(null, '', base);
+        try { history.replaceState(null, '', configPageUrl('')) } catch (e) { }
       }
       return;
     }
   }
   if (treeOn) { configPermalinkActive = true }
-  var next = base + '#' + hash;
-  if (window.location.pathname + window.location.search + window.location.hash != next) {
-    history.replaceState(null, '', next);
+  var next = configPageUrl(hash);
+  if (window.location.origin + window.location.pathname + window.location.search + window.location.hash != next) {
+    try { history.replaceState(null, '', next) } catch (e) { }
   }
 }
 
@@ -1064,4 +1068,9 @@ function initConfigPermalink() {
       if (ids[i] == 'rate') { el.addEventListener('input', syncConfigUrl) }
     }
   }
+}
+if (document.readyState == 'loading') {
+  document.addEventListener('DOMContentLoaded', startConfigPermalink);
+} else {
+  startConfigPermalink();
 }
