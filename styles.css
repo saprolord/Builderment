@@ -305,7 +305,8 @@ justify-content: center;
   font-weight: bold;
 }
 
-select.nodeAlt{
+select.nodeAlt,
+select.nodeBoost{
   width: auto;
   min-width: 0;
   padding: 0px;
@@ -317,6 +318,14 @@ select.nodeAlt{
 
 .altTag{
   background: rgb(240, 175, 100);
+  border: 1px solid black;
+  border-radius: 4px;
+  padding: 0px 3px;
+  font-size: 0.8em;
+}
+
+.boostTag{
+  background: rgb(186, 214, 230);
   border: 1px solid black;
   border-radius: 4px;
   padding: 0px 3px;
