@@ -636,6 +636,24 @@ function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId
     nodeSelect.setAttribute('onchange', 'setNodeAlt("' + altPath + '", ' + matId + ', this.value)');
     factoryName.appendChild(nodeSelect);
   }
+  if (boostPath != null) {
+    //Standard / Coal / Nuclear power for this extractor (same placement as STD/ALT)
+    var baseRate = currentExtractorBaseRate();
+    var boostSelect = document.createElement('select');
+    boostSelect.setAttribute('class', 'nodeBoost');
+    var boostLabels = ['STD', 'Coal', 'Nuke'];
+    var boostHtml = '';
+    for (var bi = 0; bi < 3; bi++) {
+      var boostRate = formatExtractorRate(baseRate * extractorBoostMult[bi]);
+      boostHtml += '<option value="' + bi + '" title="' + boostRate + '/min">' + boostLabels[bi] + '</option>';
+    }
+    boostSelect.innerHTML = boostHtml;
+    boostSelect.title = 'STD ' + formatExtractorRate(baseRate) + ' · Coal ' + formatExtractorRate(baseRate * 1.2) + ' · Nuke ' + formatExtractorRate(baseRate * 1.4);
+    boostSelect.value = extractorBoostIndex(boostPath);
+    boostSelect.setAttribute('onclick', 'event.stopPropagation()');
+    boostSelect.setAttribute('onchange', 'setNodeBoost("' + boostPath + '", this.value)');
+    factoryName.appendChild(boostSelect);
+  }
   factoryNum.setAttribute('class', 'factoryNum');
   factoryNum.innerHTML=qty;
   spacer.setAttribute('class','spacer');
@@ -644,23 +662,7 @@ function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId
   matDetail.appendChild(matRate);
   matDetail.appendChild(factoryName);
   matDetail.appendChild(factoryNum);
-  if (boostPath != null) {
-    //Standard / Coal / Nuclear power for this extractor
-    var baseRate = currentExtractorBaseRate();
-    var boostSelect = document.createElement('select');
-    boostSelect.setAttribute('class', 'nodeBoost');
-    boostSelect.innerHTML =
-      '<option value="0">STD (' + formatExtractorRate(baseRate) + ')</option>' +
-      '<option value="1">Coal (' + formatExtractorRate(baseRate * 1.2) + ')</option>' +
-      '<option value="2">Nuclear (' + formatExtractorRate(baseRate * 1.4) + ')</option>';
-    boostSelect.value = extractorBoostIndex(boostPath);
-    boostSelect.setAttribute('onclick', 'event.stopPropagation()');
-    boostSelect.setAttribute('onchange', 'setNodeBoost("' + boostPath + '", this.value)');
-    matDetail.classList.add('hasBoost');
-    matDetail.appendChild(boostSelect);
-  } else {
-    matDetail.appendChild(spacer);
-  }
+  matDetail.appendChild(spacer);
 
   parentDiv.appendChild(matDetail);
 }
