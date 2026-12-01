@@ -1,3 +1,8 @@
+var nodeAlts = {};
+var nodeAltsTarget = null;
+var nodeBoosts = {};
+var extractorBoostMult = [1, 1.2, 1.4];
+
 function factorycalc(reverse) {
 
   'This is the main function to call out to create the recipe tree as selected in the "desired material" field at the rate defined in "desired rate"'
@@ -60,6 +65,26 @@ function factorycalc(reverse) {
   const empty_fuel = new MatDef("Empty Fuel Cell",[3,4],[carbide,glass],[3,5],51)
   const nuclear_fuel = new MatDef("Nuclear Fuel Cell",[4,2],[empty_fuel,steel_rod,enriched_ur],[1,1,1],52)
 
+'Alternate recipes (same MatDef format, rate = output per minute at level 1, quantities per 1 output item)'
+  const altRecipes = [
+    new MatDef("Copper Wire", [1, 60], [carbfibre], [1 / 8], 9),
+    new MatDef("Iron Gear", [1, 60], [steel], [1 / 8], 11),
+    new MatDef("Electromagnet", [3, 36], [nanowire, steel_rod], [1 / 12, 1 / 12], 22),
+    new MatDef("Logic Circuit", [3, 7.5], [iron_plate, heat_sink], [1, 1], 30),
+    new MatDef("Rotor", [3, 10 / 3], [copper_ingot, iron_plate], [18, 18], 26),
+    new MatDef("Steel", [5, 10], [iron, coal], [4, 4], 24),
+    new MatDef("Concrete", [5, 5], [stone, wood_frame], [20, 4], 27),
+    new MatDef("Tungsten Carbide", [5, 8], [tungsten, steel], [1 / 2, 1 / 2], 17),
+    new MatDef("Electric Motor", [4, 60 / 22], [emagnet, steel, empty_fuel], [6, 6, 1], 29),
+    new MatDef("Industrial Frame", [4, 60 / 36], [steel, iron_plate, carbfibre], [18, 10, 4], 34),
+    new MatDef("Turbocharger", [6, 6], [heat_sink, computer, gyroscope, carbide], [4, 1, 1, 1], 40),
+    new MatDef("Super Computer", [6, 4], [computer, silicon, gyroscope, ind_frame], [1, 20, 1, 0.5], 41)];
+  altdata = [];
+  for (var a = 0; a < altRecipes.length; a++) {
+    altRecipes[a].alt = true;
+    altdata[altRecipes[a].ID] = altRecipes[a];
+  }
+
 
 '________________________'
 'GLOBAL VARIABLES'
@@ -69,6 +94,8 @@ function factorycalc(reverse) {
   materialtotal = [0];
   materialtotal.length = materialdata.length;
   zero(materialtotal);
+'Buildings required for each material/recipe (for the building summary)'
+  buildingtotal = {};
 '_________________________'
 'END OF GLOBAL VARIABLE'
 
@@ -90,6 +117,13 @@ function factorycalc(reverse) {
 'array of the effective boost for each level (1 to 5)'
   var boostFactory = [1, 1.5, 2, 3, 4];
 
+'Recipe choices made on tree nodes only apply to the material they were made for'
+  if (index != nodeAltsTarget) {
+    nodeAlts = {};
+    nodeBoosts = {};
+    nodeAltsTarget = index;
+  }
+
   'If reverse calc is required'
   if (reverse==true){
     rate=1;
@@ -99,6 +133,9 @@ function factorycalc(reverse) {
   for (i = 0; i < materialdata.length; i++) {
     materialdata[i].factory[1] = materialdata[i].factory[1] * boostFactory  [levelFactory[materialdata[i].factory[0]]];
   }
+  for (var a = 0; a < altRecipes.length; a++) {
+    altRecipes[a].factory[1] = altRecipes[a].factory[1] * boostFactory[levelFactory[altRecipes[a].factory[0]]];
+  }
 
 'Get the main div element where the tree will appear and clear it'
   var treeBox = document.getElementById('TreeTop');
@@ -107,7 +144,7 @@ function factorycalc(reverse) {
   createTreeLevel('TreeTop','tree10000');
 
 'Launch main function to calculate the required materials'
-  calculate(materialdata[index], rate,'tree10000',10000);
+  calculate(materialdata[index], rate,'tree10000',10000, String(index));
 
 'If reverse calc required, recalculate the output based on the limiting extractors'
   if (reverse==true){
@@ -154,6 +191,7 @@ function factorycalc(reverse) {
   'if reverse calc not required, display the result'  
   'update and show the div element with the required material'
     materialOutput();
+    buildingOutput();
     document.getElementById("TreeTop").style.display = "flex";
     document.getElementById("box3").style.display = "flex";
 
@@ -164,6 +202,7 @@ function factorycalc(reverse) {
     if (window.matchMedia("(max-width: 800px)").matches) {
       "document.getElementById('box3').scrollIntoView()"
     }
+    syncConfigUrl();
     'END'
   }
 }
@@ -214,24 +253,40 @@ function reversefactorycalc(){
   
 }
 
-function calculate(material, rate,divParentId,boxId) {
+function calculate(material, rate,divParentId,boxId,path) {
   var divParent = document.getElementById(divParentId);
   var matChildren=document.createElement('div');
   var treeLevel=document.createElement('div');
   var branchBox=document.createElement('div');
   var matBox=document.createElement('div');
   var tempParentId=0
+  var altPath = null;
+
+  //use the alternate recipe if chosen on this tree node (path), otherwise if chosen as default
+  if (altdata[material.ID]) {
+    altPath = path;
+    if (path in nodeAlts ? nodeAlts[path] == 1 : isAltSelected(material.ID)) { material = altdata[material.ID] }
+  }
 
   if (material.recipe == 0) {
     //raw material with no recipe 
-    createMatDetail(material.name, rate, factoryname(material.factory[0]), Math.ceil((rate / material.factory[1])*100)/100,divParentId,'matDet'+boxId,material.ID)
+    var factoryRate = material.factory[1];
+    var boostPath = null;
+    if (material.factory[0] == 0) {
+      //regular extractors can be Standard / Coal / Nuclear powered
+      boostPath = path;
+      factoryRate = factoryRate * getExtractorBoost(path);
+    }
+    createMatDetail(material.name, rate, factoryname(material.factory[0]), Math.ceil((rate / factoryRate)*100)/100,divParentId,'matDet'+boxId,material.ID, false, null, boostPath)
     //add the material to the total required
     materialtotal[material.ID] = materialtotal[material.ID] + rate;
+    addBuildings(material, rate, boostPath);
   } else {
     //create a Material box with the material detail
-    createMatBox(material.name, rate, factoryname(material.factory[0]), Math.ceil(rate / material.factory[1]), divParentId, 'matBox' + boxId, material.ID)
+    createMatBox(material.name, rate, factoryname(material.factory[0]), Math.ceil(rate / material.factory[1]), divParentId, 'matBox' + boxId, material.ID, material.alt, altPath)
     //add the material to the total required
     materialtotal[material.ID] = materialtotal[material.ID] + rate;
+    addBuildings(material, rate);
     //store the current Id and create a MatChildren box to contain the material(s) required in the recipe
     createMatChildren(divParentId,'child'+boxId);
     tempParentId = boxId;
@@ -241,7 +296,7 @@ function calculate(material, rate,divParentId,boxId) {
       boxId=boxId+1
       createTreeLevel('child' + tempParentId, 'tree' + boxId);
       createBranchStraight('tree' + boxId);
-      boxId=calculate(material.recipe[0], material.quantity[0] * rate, 'tree' + boxId,boxId);
+      boxId=calculate(material.recipe[0], material.quantity[0] * rate, 'tree' + boxId,boxId, path + '/0:' + material.recipe[0].ID);
     } else {
         // there is more than one material required
         for (var i = 0; i < material.recipe.length; i++) {
@@ -259,7 +314,7 @@ function calculate(material, rate,divParentId,boxId) {
               createBranchEnd('tree' + boxId);
             }
           }
-          boxId=calculate(material.recipe[i], material.quantity[i] * rate, 'tree' + boxId, boxId);  
+          boxId=calculate(material.recipe[i], material.quantity[i] * rate, 'tree' + boxId, boxId, path + '/' + i + ':' + material.recipe[i].ID);  
         }
       }
     boxId = boxId - 10000;
@@ -322,6 +377,129 @@ function materialOutput() {
       }
     }
   }
+}
+
+function isAltSelected(matId) {
+  //true if the alternate recipe is selected for the material matId
+  var select = document.getElementById('alt' + matId);
+  return select != null && select.value == 1;
+}
+
+function saveAlts() {
+  //remember the selected alternate recipes in the browser
+  var selected = [];
+  var selects = document.getElementsByClassName('altSelect');
+  for (var i = 0; i < selects.length; i++) {
+    if (selects[i].value == 1) { selected.push(selects[i].id) }
+  }
+  try { localStorage.setItem('builderment_alts', JSON.stringify(selected)) } catch (e) { }
+}
+
+function loadAlts() {
+  //restore the alternate recipes selected on a previous visit
+  var selected = [];
+  try { selected = JSON.parse(localStorage.getItem('builderment_alts')) || [] } catch (e) { }
+  for (var i = 0; i < selected.length; i++) {
+    if (document.getElementById(selected[i])) { document.getElementById(selected[i]).value = 1 }
+  }
+}
+function startConfigPermalink() {
+  //run only after the whole script has been parsed, so later var
+  //initializers cannot reset flags set during init (important when
+  //this file is injected after the document is already complete, e.g. htmlpreview)
+  if (startConfigPermalink.done) { return }
+  startConfigPermalink.done = true;
+  loadAlts();
+  initConfigPermalink();
+}
+
+function resetAlts() {
+  //set every material and tree node back to its standard recipe
+  var selects = document.getElementsByClassName('altSelect');
+  for (var i = 0; i < selects.length; i++) { selects[i].value = 0 }
+  nodeAlts = {};
+  saveAlts();
+  recalc();
+}
+
+function setNodeAlt(path, matId, value) {
+  //choose the recipe for one tree node (and its subtree), then recalculate
+  if (value == (isAltSelected(matId) ? 1 : 0)) { delete nodeAlts[path] }
+  else { nodeAlts[path] = Number(value) }
+  recalc();
+}
+
+function extractorBoostIndex(path) {
+  //0 = Standard (1x), 1 = Coal (1.2x), 2 = Nuclear (1.4x)
+  var v = nodeBoosts[path];
+  return (v == 1 || v == 2) ? v : 0;
+}
+
+function getExtractorBoost(path) {
+  //power multiplier for the extractor at this tree path
+  return extractorBoostMult[extractorBoostIndex(path)];
+}
+
+function formatExtractorRate(n) {
+  //compact rate label (30, 7.5, 10.5, ...)
+  return String(Math.round(n * 1000) / 1000);
+}
+
+function currentExtractorBaseRate() {
+  //extractor output at the selected extractor tier, before Coal/Nuclear power
+  var levelA = document.getElementById('extractor').value;
+  var boostFactory = [1, 1.5, 2, 3, 4];
+  return 7.5 * boostFactory[levelA];
+}
+
+function setNodeBoost(path, value) {
+  //choose Standard / Coal / Nuclear power for one extractor node, then recalculate
+  value = Number(value);
+  if (value == 0) { delete nodeBoosts[path] }
+  else { nodeBoosts[path] = value }
+  recalc();
+}
+
+function recalc() {
+  //redo the current calculation (if one is displayed) after a recipe change
+  if (document.getElementById('TreeTop').style.display != 'flex') { return }
+  var scroll = window.scrollY;
+  factorycalc(document.getElementById('calculate2').style.display == 'inline');
+  window.scrollTo(0, scroll);
+}
+
+function addBuildings(material, rate, boostPath) {
+  //add the (fractional) number of buildings needed for this material and recipe
+  var boost = boostPath != null ? extractorBoostIndex(boostPath) : 0;
+  var factoryRate = material.factory[1] * (boostPath != null ? getExtractorBoost(boostPath) : 1);
+  var key = material.ID + (material.alt ? 'alt' : '') + (boost ? ('b' + boost) : '');
+  if (!(key in buildingtotal)) {
+    buildingtotal[key] = { factory: material.factory[0], name: material.name, alt: material.alt, boost: boost, qty: 0 };
+  }
+  buildingtotal[key].qty = buildingtotal[key].qty + rate / factoryRate;
+}
+
+function buildingOutput() {
+  //list the buildings required, grouped by building type, one line per material/recipe
+  var summary = document.getElementById('buildingSummary');
+  var html = '<div style="font-weight:bold;"> Buildings required </div>';
+  for (var f = 0; f <= 10; f++) {
+    var total = 0;
+    var items = [];
+    for (var key in buildingtotal) {
+      var b = buildingtotal[key];
+      if (b.factory != f) { continue }
+      var qty = Math.ceil(Math.round(b.qty * 1e6) / 1e6);
+      total = total + qty;
+      var boostTag = b.boost == 1 ? ' <span class="boostTag">Coal</span>' : (b.boost == 2 ? ' <span class="boostTag">Nuke</span>' : '');
+      items.push(b.name + (b.alt ? ' <span class="altTag">ALT</span>' : '') + boostTag + ': ' + qty + ' (' + Math.round(b.qty * 100) / 100 + ')');
+    }
+    if (items.length > 0) {
+      html += '<div class="bldRow"><b>' + factoryname(f) + ': ' + total + '</b> &nbsp; ' + items.join(' &middot; ') + '</div>';
+    }
+  }
+  summary.innerHTML = html;
+  summary.style.display = 'flex';
 }
 
 class MatDef {
@@ -402,7 +580,7 @@ function createBranchFork(divParentId) {
   parentDiv.appendChild(branchBox);
 }
 
-function createMatBox(material, rate, factory, qty, divParentId, boxId, matId){
+function createMatBox(material, rate, factory, qty, divParentId, boxId, matId, alt, altPath){
   //create a material box, consisting of a material detail box (material, rate, factory, qty)
   //and a "-" sign 
   //appends to divParentId (meant to go in a TreeLevel div)
@@ -417,14 +595,14 @@ function createMatBox(material, rate, factory, qty, divParentId, boxId, matId){
   sign.setAttribute('class','plusMinus');
   
   parentDiv.appendChild(matBox);
-  createMatDetail(material, rate, factory, qty, matBox.id, boxId, matId);
+  createMatDetail(material, rate, factory, qty, matBox.id, boxId, matId, alt, altPath);
   matBox.appendChild(sign);
   tempId=divParentId.substring(4);
   matBox.setAttribute("onClick", "collapse("+tempId+")");
 
 }
 
-function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId){
+function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId, alt, altPath, boostPath){
   //create a material detail box with its picture (matId), material name, 
   //calculated rate,factory required and qty of factories required
   //appends to divParentId (meant to go in a matBox div)
@@ -453,6 +631,38 @@ function createMatDetail(material, rate, factory, qty, divParentId, boxId, matId
   matRate.innerHTML = Math.round(rate * 100) / 100;
   factoryName.setAttribute('class', 'factoryName');
   factoryName.innerHTML=factory;
+  if (alt) {
+    //mark materials made with an alternate recipe
+    factoryName.classList.add('altRecipe');
+  }
+  if (altPath != null) {
+    //STD/ALT choice for this tree node only
+    var nodeSelect = document.createElement('select');
+    nodeSelect.setAttribute('class', 'nodeAlt');
+    nodeSelect.innerHTML = '<option value="0">STD</option><option value="1">ALT</option>';
+    nodeSelect.value = alt ? 1 : 0;
+    nodeSelect.setAttribute('onclick', 'event.stopPropagation()');
+    nodeSelect.setAttribute('onchange', 'setNodeAlt("' + altPath + '", ' + matId + ', this.value)');
+    factoryName.appendChild(nodeSelect);
+  }
+  if (boostPath != null) {
+    //Standard / Coal / Nuclear power for this extractor (same placement as STD/ALT)
+    var baseRate = currentExtractorBaseRate();
+    var boostSelect = document.createElement('select');
+    boostSelect.setAttribute('class', 'nodeBoost');
+    var boostLabels = ['STD', 'Coal', 'Nuke'];
+    var boostHtml = '';
+    for (var bi = 0; bi < 3; bi++) {
+      var boostRate = formatExtractorRate(baseRate * extractorBoostMult[bi]);
+      boostHtml += '<option value="' + bi + '" title="' + boostRate + '/min">' + boostLabels[bi] + '</option>';
+    }
+    boostSelect.innerHTML = boostHtml;
+    boostSelect.title = 'STD ' + formatExtractorRate(baseRate) + ' · Coal ' + formatExtractorRate(baseRate * 1.2) + ' · Nuke ' + formatExtractorRate(baseRate * 1.4);
+    boostSelect.value = extractorBoostIndex(boostPath);
+    boostSelect.setAttribute('onclick', 'event.stopPropagation()');
+    boostSelect.setAttribute('onchange', 'setNodeBoost("' + boostPath + '", this.value)');
+    factoryName.appendChild(boostSelect);
+  }
   factoryNum.setAttribute('class', 'factoryNum');
   factoryNum.innerHTML=qty;
   spacer.setAttribute('class','spacer');
@@ -547,6 +757,7 @@ function maxFactory(){
   document.getElementById("industrial").selectedIndex = "3";
   document.getElementById("forge").selectedIndex = "3";
   document.getElementById("manufacturer").selectedIndex = "3";
+  syncConfigUrl();
 }
 
 function findIcon(id){
@@ -641,6 +852,7 @@ function openTab1() {
   document.getElementById("calculate2").style.display = "none";
 
   document.getElementById("box3").style.display = "none";
+  document.getElementById("buildingSummary").style.display = "none";
   document.getElementById("buttonBox").style.display = "none";
   document.getElementById("TreeTop").style.display = "none";
   document.getElementById("limit_resource").style.display = "none";
@@ -659,8 +871,206 @@ function openTab2() {
   document.getElementById("calculate2").style.display = "inline";
 
   document.getElementById("box3").style.display = "none";
+  document.getElementById("buildingSummary").style.display = "none";
   document.getElementById("buttonBox").style.display = "none";
   document.getElementById("TreeTop").style.display = "none";
   document.getElementById("limit_resource").style.display = "none";
 
+}
+
+var CONFIG_VERSION = 1;
+var urlSyncReady = false;
+var applyingConfig = false;
+var configPermalinkActive = false;
+var tierFields = [
+  { id: 'extractor', key: 'e', max: '4' },
+  { id: 'workshop', key: 'w', max: '3' },
+  { id: 'furnace', key: 'f', max: '3' },
+  { id: 'machine', key: 's', max: '3' },
+  { id: 'industrial', key: 'i', max: '3' },
+  { id: 'forge', key: 'g', max: '3' },
+  { id: 'manufacturer', key: 'y', max: '3' }
+];
+var configPathRe = /^[0-9]+(?:\/[0-9]+:[0-9]+)*$/;
+
+function parseHashParams() {
+  //read compact config from the URL hash (hash works on GitHub Pages and htmlpreview)
+  var hash = window.location.hash || '';
+  if (hash.charAt(0) == '#') { hash = hash.substring(1) }
+  if (!hash) { return null }
+  var params = {};
+  var parts = hash.split('&');
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (!part) { continue }
+    var eq = part.indexOf('=');
+    if (eq < 1) { continue }
+    var key = part.substring(0, eq);
+    var val = part.substring(eq + 1);
+    try { val = decodeURIComponent(val) } catch (e) { }
+    params[key] = val;
+  }
+  return params;
+}
+
+function hashHasConfig(params) {
+  if (!params) { return false }
+  var keys = ['v', 'm', 'r', 'e', 'w', 'f', 's', 'i', 'g', 'y', 'a', 'n', 'b'];
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i] in params) { return true }
+  }
+  return false;
+}
+
+function isValidSelectValue(id, value) {
+  var el = document.getElementById(id);
+  if (!el) { return false }
+  for (var i = 0; i < el.options.length; i++) {
+    if (el.options[i].value == value) { return true }
+  }
+  return false;
+}
+
+function encodeNodeMap(map, allowed) {
+  var parts = [];
+  for (var path in map) {
+    if (!configPathRe.test(path)) { continue }
+    var val = map[path];
+    if (allowed.indexOf(val) < 0 && allowed.indexOf(Number(val)) < 0) { continue }
+    parts.push(path + '~' + val);
+  }
+  return parts.join(',');
+}
+
+function decodeNodeMap(str, allowed) {
+  var out = {};
+  if (!str) { return out }
+  var parts = str.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    var sep = part.lastIndexOf('~');
+    if (sep < 1) { continue }
+    var path = part.substring(0, sep);
+    var val = Number(part.substring(sep + 1));
+    if (!configPathRe.test(path)) { continue }
+    if (allowed.indexOf(val) < 0) { continue }
+    out[path] = val;
+  }
+  return out;
+}
+
+function encodeConfig() {
+  //compact permalink: version + only non-default values
+  var parts = ['v=' + CONFIG_VERSION];
+  var material = document.getElementById('material').value;
+  if (material !== '') { parts.push('m=' + material) }
+  var rate = document.getElementById('rate').value;
+  if (rate !== '' && rate !== '1') { parts.push('r=' + rate) }
+  for (var i = 0; i < tierFields.length; i++) {
+    var t = tierFields[i];
+    var val = document.getElementById(t.id).value;
+    if (val != t.max) { parts.push(t.key + '=' + val) }
+  }
+  var alts = [];
+  var selects = document.getElementsByClassName('altSelect');
+  for (var a = 0; a < selects.length; a++) {
+    if (selects[a].value == 1) { alts.push(selects[a].id.replace('alt', '')) }
+  }
+  if (alts.length) { parts.push('a=' + alts.join('.')) }
+  if (nodeAltsTarget == material) {
+    var n = encodeNodeMap(nodeAlts, [0, 1]);
+    if (n) { parts.push('n=' + n) }
+    var b = encodeNodeMap(nodeBoosts, [1, 2]);
+    if (b) { parts.push('b=' + b) }
+  }
+  return parts.join('&');
+}
+
+function applyConfig(params) {
+  //restore what we recognize; skip unknown or invalid pieces
+  maxFactory();
+  var selects = document.getElementsByClassName('altSelect');
+  for (var i = 0; i < selects.length; i++) { selects[i].value = 0 }
+  nodeAlts = {};
+  nodeBoosts = {};
+  nodeAltsTarget = null;
+
+  if (params.m != null && isValidSelectValue('material', params.m)) {
+    document.getElementById('material').value = params.m;
+  }
+  if (params.r != null && params.r !== '' && isFinite(Number(params.r))) {
+    document.getElementById('rate').value = params.r;
+  }
+  for (var t = 0; t < tierFields.length; t++) {
+    var field = tierFields[t];
+    if (params[field.key] != null && isValidSelectValue(field.id, params[field.key])) {
+      document.getElementById(field.id).value = params[field.key];
+    }
+  }
+  if (params.a) {
+    var ids = params.a.split(/[.]/);
+    for (var j = 0; j < ids.length; j++) {
+      var alt = document.getElementById('alt' + ids[j]);
+      if (alt) { alt.value = 1 }
+    }
+  }
+  nodeAltsTarget = document.getElementById('material').value;
+  nodeAlts = decodeNodeMap(params.n, [0, 1]);
+  nodeBoosts = decodeNodeMap(params.b, [1, 2]);
+}
+
+function configPageUrl(hash) {
+  //absolute URL so a <base href> (htmlpreview) cannot send replaceState cross-origin
+  var url = window.location.origin + window.location.pathname + window.location.search;
+  if (hash) { url += '#' + hash }
+  return url;
+}
+
+function syncConfigUrl() {
+  //update the hash in place (no new history entries); keep pathname/search for htmlpreview
+  if (applyingConfig || !urlSyncReady) { return }
+  var treeOn = document.getElementById('TreeTop') && document.getElementById('TreeTop').style.display == 'flex';
+  var hash = encodeConfig();
+  if (!treeOn && !configPermalinkActive) {
+    if (hash == 'v=' + CONFIG_VERSION || hash == 'v=' + CONFIG_VERSION + '&m=' + document.getElementById('material').value) {
+      if (window.location.hash && window.location.hash != '#') {
+        try { history.replaceState(null, '', configPageUrl('')) } catch (e) { }
+      }
+      return;
+    }
+  }
+  if (treeOn) { configPermalinkActive = true }
+  var next = configPageUrl(hash);
+  if (window.location.origin + window.location.pathname + window.location.search + window.location.hash != next) {
+    try { history.replaceState(null, '', next) } catch (e) { }
+  }
+}
+
+function initConfigPermalink() {
+  var params = parseHashParams();
+  if (hashHasConfig(params)) {
+    applyingConfig = true;
+    try { applyConfig(params) } catch (e) { }
+    applyingConfig = false;
+    configPermalinkActive = true;
+    try { factorycalc(false) } catch (e) { }
+    urlSyncReady = true;
+    try { syncConfigUrl() } catch (e) { }
+  } else {
+    maxFactory();
+    urlSyncReady = true;
+  }
+  var ids = ['extractor', 'workshop', 'furnace', 'machine', 'industrial', 'forge', 'manufacturer', 'teleporter', 'material', 'rate'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el) {
+      el.addEventListener('change', syncConfigUrl);
+      if (ids[i] == 'rate') { el.addEventListener('input', syncConfigUrl) }
+    }
+  }
+}
+if (document.readyState == 'loading') {
+  document.addEventListener('DOMContentLoaded', startConfigPermalink);
+} else {
+  startConfigPermalink();
 }
