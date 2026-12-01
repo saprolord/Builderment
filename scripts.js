@@ -202,6 +202,7 @@ function factorycalc(reverse) {
     if (window.matchMedia("(max-width: 800px)").matches) {
       "document.getElementById('box3').scrollIntoView()"
     }
+    syncConfigUrl();
     'END'
   }
 }
@@ -402,7 +403,15 @@ function loadAlts() {
     if (document.getElementById(selected[i])) { document.getElementById(selected[i]).value = 1 }
   }
 }
-window.addEventListener('DOMContentLoaded', loadAlts);
+function startConfigPermalink() {
+  //run only after the whole script has been parsed, so later var
+  //initializers cannot reset flags set during init (important when
+  //this file is injected after the document is already complete, e.g. htmlpreview)
+  if (startConfigPermalink.done) { return }
+  startConfigPermalink.done = true;
+  loadAlts();
+  initConfigPermalink();
+}
 
 function resetAlts() {
   //set every material and tree node back to its standard recipe
@@ -748,6 +757,7 @@ function maxFactory(){
   document.getElementById("industrial").selectedIndex = "3";
   document.getElementById("forge").selectedIndex = "3";
   document.getElementById("manufacturer").selectedIndex = "3";
+  syncConfigUrl();
 }
 
 function findIcon(id){
@@ -866,4 +876,201 @@ function openTab2() {
   document.getElementById("TreeTop").style.display = "none";
   document.getElementById("limit_resource").style.display = "none";
 
+}
+
+var CONFIG_VERSION = 1;
+var urlSyncReady = false;
+var applyingConfig = false;
+var configPermalinkActive = false;
+var tierFields = [
+  { id: 'extractor', key: 'e', max: '4' },
+  { id: 'workshop', key: 'w', max: '3' },
+  { id: 'furnace', key: 'f', max: '3' },
+  { id: 'machine', key: 's', max: '3' },
+  { id: 'industrial', key: 'i', max: '3' },
+  { id: 'forge', key: 'g', max: '3' },
+  { id: 'manufacturer', key: 'y', max: '3' }
+];
+var configPathRe = /^[0-9]+(?:\/[0-9]+:[0-9]+)*$/;
+
+function parseHashParams() {
+  //read compact config from the URL hash (hash works on GitHub Pages and htmlpreview)
+  var hash = window.location.hash || '';
+  if (hash.charAt(0) == '#') { hash = hash.substring(1) }
+  if (!hash) { return null }
+  var params = {};
+  var parts = hash.split('&');
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (!part) { continue }
+    var eq = part.indexOf('=');
+    if (eq < 1) { continue }
+    var key = part.substring(0, eq);
+    var val = part.substring(eq + 1);
+    try { val = decodeURIComponent(val) } catch (e) { }
+    params[key] = val;
+  }
+  return params;
+}
+
+function hashHasConfig(params) {
+  if (!params) { return false }
+  var keys = ['v', 'm', 'r', 'e', 'w', 'f', 's', 'i', 'g', 'y', 'a', 'n', 'b'];
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i] in params) { return true }
+  }
+  return false;
+}
+
+function isValidSelectValue(id, value) {
+  var el = document.getElementById(id);
+  if (!el) { return false }
+  for (var i = 0; i < el.options.length; i++) {
+    if (el.options[i].value == value) { return true }
+  }
+  return false;
+}
+
+function encodeNodeMap(map, allowed) {
+  var parts = [];
+  for (var path in map) {
+    if (!configPathRe.test(path)) { continue }
+    var val = map[path];
+    if (allowed.indexOf(val) < 0 && allowed.indexOf(Number(val)) < 0) { continue }
+    parts.push(path + '~' + val);
+  }
+  return parts.join(',');
+}
+
+function decodeNodeMap(str, allowed) {
+  var out = {};
+  if (!str) { return out }
+  var parts = str.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    var sep = part.lastIndexOf('~');
+    if (sep < 1) { continue }
+    var path = part.substring(0, sep);
+    var val = Number(part.substring(sep + 1));
+    if (!configPathRe.test(path)) { continue }
+    if (allowed.indexOf(val) < 0) { continue }
+    out[path] = val;
+  }
+  return out;
+}
+
+function encodeConfig() {
+  //compact permalink: version + only non-default values
+  var parts = ['v=' + CONFIG_VERSION];
+  var material = document.getElementById('material').value;
+  if (material !== '') { parts.push('m=' + material) }
+  var rate = document.getElementById('rate').value;
+  if (rate !== '' && rate !== '1') { parts.push('r=' + rate) }
+  for (var i = 0; i < tierFields.length; i++) {
+    var t = tierFields[i];
+    var val = document.getElementById(t.id).value;
+    if (val != t.max) { parts.push(t.key + '=' + val) }
+  }
+  var alts = [];
+  var selects = document.getElementsByClassName('altSelect');
+  for (var a = 0; a < selects.length; a++) {
+    if (selects[a].value == 1) { alts.push(selects[a].id.replace('alt', '')) }
+  }
+  if (alts.length) { parts.push('a=' + alts.join('.')) }
+  if (nodeAltsTarget == material) {
+    var n = encodeNodeMap(nodeAlts, [0, 1]);
+    if (n) { parts.push('n=' + n) }
+    var b = encodeNodeMap(nodeBoosts, [1, 2]);
+    if (b) { parts.push('b=' + b) }
+  }
+  return parts.join('&');
+}
+
+function applyConfig(params) {
+  //restore what we recognize; skip unknown or invalid pieces
+  maxFactory();
+  var selects = document.getElementsByClassName('altSelect');
+  for (var i = 0; i < selects.length; i++) { selects[i].value = 0 }
+  nodeAlts = {};
+  nodeBoosts = {};
+  nodeAltsTarget = null;
+
+  if (params.m != null && isValidSelectValue('material', params.m)) {
+    document.getElementById('material').value = params.m;
+  }
+  if (params.r != null && params.r !== '' && isFinite(Number(params.r))) {
+    document.getElementById('rate').value = params.r;
+  }
+  for (var t = 0; t < tierFields.length; t++) {
+    var field = tierFields[t];
+    if (params[field.key] != null && isValidSelectValue(field.id, params[field.key])) {
+      document.getElementById(field.id).value = params[field.key];
+    }
+  }
+  if (params.a) {
+    var ids = params.a.split(/[.]/);
+    for (var j = 0; j < ids.length; j++) {
+      var alt = document.getElementById('alt' + ids[j]);
+      if (alt) { alt.value = 1 }
+    }
+  }
+  nodeAltsTarget = document.getElementById('material').value;
+  nodeAlts = decodeNodeMap(params.n, [0, 1]);
+  nodeBoosts = decodeNodeMap(params.b, [1, 2]);
+}
+
+function configPageUrl(hash) {
+  //absolute URL so a <base href> (htmlpreview) cannot send replaceState cross-origin
+  var url = window.location.origin + window.location.pathname + window.location.search;
+  if (hash) { url += '#' + hash }
+  return url;
+}
+
+function syncConfigUrl() {
+  //update the hash in place (no new history entries); keep pathname/search for htmlpreview
+  if (applyingConfig || !urlSyncReady) { return }
+  var treeOn = document.getElementById('TreeTop') && document.getElementById('TreeTop').style.display == 'flex';
+  var hash = encodeConfig();
+  if (!treeOn && !configPermalinkActive) {
+    if (hash == 'v=' + CONFIG_VERSION || hash == 'v=' + CONFIG_VERSION + '&m=' + document.getElementById('material').value) {
+      if (window.location.hash && window.location.hash != '#') {
+        try { history.replaceState(null, '', configPageUrl('')) } catch (e) { }
+      }
+      return;
+    }
+  }
+  if (treeOn) { configPermalinkActive = true }
+  var next = configPageUrl(hash);
+  if (window.location.origin + window.location.pathname + window.location.search + window.location.hash != next) {
+    try { history.replaceState(null, '', next) } catch (e) { }
+  }
+}
+
+function initConfigPermalink() {
+  var params = parseHashParams();
+  if (hashHasConfig(params)) {
+    applyingConfig = true;
+    try { applyConfig(params) } catch (e) { }
+    applyingConfig = false;
+    configPermalinkActive = true;
+    try { factorycalc(false) } catch (e) { }
+    urlSyncReady = true;
+    try { syncConfigUrl() } catch (e) { }
+  } else {
+    maxFactory();
+    urlSyncReady = true;
+  }
+  var ids = ['extractor', 'workshop', 'furnace', 'machine', 'industrial', 'forge', 'manufacturer', 'teleporter', 'material', 'rate'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el) {
+      el.addEventListener('change', syncConfigUrl);
+      if (ids[i] == 'rate') { el.addEventListener('input', syncConfigUrl) }
+    }
+  }
+}
+if (document.readyState == 'loading') {
+  document.addEventListener('DOMContentLoaded', startConfigPermalink);
+} else {
+  startConfigPermalink();
 }
